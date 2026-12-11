@@ -1,0 +1,8 @@
+{
+  "google-ai-pro": {
+    "billing_mode": "subscription_quota",
+    "max_concurrent": 1,
+    "max_calls": 1000,
+    "rolling_window_seconds": 18000
+  }
+}
