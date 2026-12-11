@@ -29,6 +29,8 @@ Folders that turn an idea into finished work: animation, video, and copy. Open i
 
 Animation and video render through the shared [`remotion/`](remotion/README.md) runtime.
 
+The optional [Local Worker](runtimes/local-worker/README.md) gives you a queue for running repeatable container and media jobs on a Mac you control.
+
 ## Quick Start
 
 ```bash
