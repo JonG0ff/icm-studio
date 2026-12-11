@@ -20,12 +20,13 @@ export function checkAbort(signal: AbortSignal) {
   if (signal.aborted) throw new LaneError('execution_aborted');
 }
 
-function killGroup(pid: number | undefined) {
+function killGroup(pid: number | undefined): string | undefined {
   if (!pid) return;
   try {
     process.kill(-pid, 'SIGKILL');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ESRCH') return code ?? 'unknown';
   }
 }
 
@@ -40,10 +41,30 @@ export const runProcess: ProcessRunner = async (file, args, { cwd, env, timeoutM
     const output: Buffer[] = [];
     let size = 0;
     let failure: LaneError | undefined;
+    let terminationRetry: NodeJS.Timeout | undefined;
 
     function interrupt(code: string) {
-      failure ??= new LaneError(code);
-      killGroup(child.pid);
+      if (failure) return;
+      failure = new LaneError(code);
+      const signalError = killGroup(child.pid);
+      // macOS can report EPERM before the exiting group leader has been reaped.
+      if (signalError === 'EPERM' && process.platform === 'darwin') {
+        terminationRetry = setTimeout(confirmTermination, 25);
+      } else if (signalError) {
+        failCleanup();
+      }
+    }
+
+    function confirmTermination() {
+      clearTimeout(terminationRetry);
+      if (killGroup(child.pid)) failCleanup();
+    }
+
+    function failCleanup() {
+      release();
+      child.stdout?.destroy();
+      child.unref();
+      reject(new LaneError('lane_watchdog_failed'));
     }
 
     const abort = () => interrupt('execution_aborted');
@@ -51,6 +72,7 @@ export const runProcess: ProcessRunner = async (file, args, { cwd, env, timeoutM
     const timer = setTimeout(() => interrupt('process_timeout'), timeoutMs);
     const release = () => {
       clearTimeout(timer);
+      clearTimeout(terminationRetry);
       signal?.removeEventListener('abort', abort);
     };
     child.stdout?.on('data', (chunk: Buffer) => {
@@ -62,7 +84,7 @@ export const runProcess: ProcessRunner = async (file, args, { cwd, env, timeoutM
       output.push(chunk);
     });
     // Descendants may still hold stdout open after the process group leader exits.
-    child.once('exit', () => killGroup(child.pid));
+    child.once('exit', confirmTermination);
     child.once('error', () => {
       release();
       reject(new LaneError('process_failed'));
